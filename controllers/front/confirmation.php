@@ -66,10 +66,22 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
                 $data['customer'] = $customer_handle;
                 $data['source'] = $source;
                 $result = $this->module->createSubscription($data);
-                if (isset($result['response']['handle'])) {
-                    BillwerkSubscriptionSubscriptions::saveSubscription($cart->id_shop, $cart->id, $product['id_product'],
-                        $data['handle'], $product['plan_handle'], $customer_handle, $customer->id);
+                if (!BillwerkConfirmationGuard::isSubscriptionCreated($result, $sub_handle)) {
+                    // FP-37: the answer was an error or got lost. The subscription may still exist (a retry or a
+                    // time-out), so ask Frisbii once. If it is not there, no order is made: the product is priced 0
+                    // and would be delivered free.
+                    $existing = BillwerkPlusApi::getSubscription($sub_handle);
+                    if (!BillwerkConfirmationGuard::isSubscriptionOf($existing['response'] ?? null, $sub_handle, $customer_handle)) {
+                        $this->refuse(
+                            $cart,
+                            'the subscription could not be created ('.BillwerkConfirmationGuard::describeFailure($result).')',
+                            $this->undoChargeCallback($invoice, $cart)
+                        );
+                    }
                 }
+
+                BillwerkSubscriptionSubscriptions::saveSubscription($cart->id_shop, $cart->id, $product['id_product'],
+                    $data['handle'], $product['plan_handle'], $customer_handle, $customer->id);
             }
         }
 

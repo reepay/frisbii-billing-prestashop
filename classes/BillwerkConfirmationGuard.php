@@ -82,6 +82,43 @@ class BillwerkConfirmationGuard
             && is_int($subscription['settled_invoices']) && $subscription['settled_invoices'] >= 1;
     }
 
+    /**
+     * FP-37: true only when Frisbii answered the "create subscription" call with success (HTTP 200 or 201)
+     * and returned the handle we asked for. Anything else (error, time-out, empty or other handle) is a failure.
+     *
+     * @param array|null $result answer of BillwerkPlusApi::createSubscription() (code, response)
+     */
+    public static function isSubscriptionCreated($result, $subHandle)
+    {
+        return is_array($result)
+            && isset($result['code'])
+            && in_array((int) $result['code'], [200, 201], true)
+            && is_array($result['response'] ?? null)
+            && isset($result['response']['handle'])
+            && is_string($result['response']['handle'])
+            && (string) $subHandle === $result['response']['handle'];
+    }
+
+    /**
+     * FP-37: a short, one-line text of the Frisbii error for the log (no body dump, no control characters).
+     */
+    public static function describeFailure($result)
+    {
+        $code = is_array($result) ? (int) ($result['code'] ?? 0) : 0;
+        $message = '';
+        if (is_array($result) && is_array($result['response'] ?? null)) {
+            foreach (['message', 'error'] as $key) {
+                if (isset($result['response'][$key]) && is_string($result['response'][$key])) {
+                    $message = $result['response'][$key];
+                    break;
+                }
+            }
+        }
+        $message = substr(preg_replace('/[^\x20-\x7E]/', ' ', $message), 0, 200);
+
+        return sprintf('HTTP %d%s', $code, '' !== $message ? ': '.$message : '');
+    }
+
     public static function isSubscriptionOf($subscription, $subHandle, $customerHandle)
     {
         return is_array($subscription)
