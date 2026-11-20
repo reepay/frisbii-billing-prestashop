@@ -1,6 +1,7 @@
 <?php
 
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkChargeAmount.php';
+include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkConfirmationGuard.php';
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkHandle.php';
 
 class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontControllerCore
@@ -52,7 +53,12 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
             }
             $response = $this->createSubscriptionSession($cart);
         } else {
-            // placing a mixed order
+            // placing a mixed order: the subscription line follows the same rule (FP-41)
+            if ($this->module->cartHasSubscriptionProducts($cart)
+                && !BillwerkConfirmationGuard::hasSingleSubscriptionLine($products, BillwerkChargeAmount::subscriptionProductIds($cart))) {
+                $this->module->setFlashMessage('frisbii_checkout_error', 'A subscription product can only be ordered with quantity 1.');
+                Tools::redirect(Context::getContext()->link->getPageLink('cart', true, null, ['action' => 'show']));
+            }
             $response = $this->createCheckoutSession($cart);
         }
 

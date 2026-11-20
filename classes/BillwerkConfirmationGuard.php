@@ -52,6 +52,37 @@ class BillwerkConfirmationGuard
     }
 
     /**
+     * FP-41: a cart with a subscription product may hold exactly one subscription line, and its quantity must be 1.
+     * This is the rule of the subscription-only cart (FP-31, FP-34), applied to a mixed cart as well. A subscription
+     * is created once, but its product line is priced 0 for every unit, so a higher quantity would be delivered free.
+     *
+     * @param array $products result of Cart::getProducts()
+     * @param int[] $subscriptionProductIds ids of the products that are subscription products
+     */
+    public static function hasSingleSubscriptionLine($products, $subscriptionProductIds)
+    {
+        if (!is_array($products) || !is_array($subscriptionProductIds)) {
+            return false;
+        }
+
+        $ids = array_map('intval', $subscriptionProductIds);
+        $lines = 0;
+        foreach ($products as $line) {
+            if (!is_array($line) || !isset($line['id_product'])) {
+                return false;
+            }
+            if (in_array((int) $line['id_product'], $ids, true)) {
+                ++$lines;
+                if (!isset($line['cart_quantity']) || 1 !== (int) $line['cart_quantity']) {
+                    return false;
+                }
+            }
+        }
+
+        return 1 === $lines;
+    }
+
+    /**
      * True when the paid invoice has the amount and currency the cart requires now.
      *
      * @param mixed $invoiceAmount Frisbii invoice amount, minor units

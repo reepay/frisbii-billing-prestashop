@@ -56,6 +56,11 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
             $product = $this->module->getSubscriptionProduct($cart);
             $customer = new Customer($cart->id_customer);
             $sub_handle = BillwerkHandle::subscription($cart->id);
+            // FP-41: one subscription line with quantity 1, as in the subscription-only cart. The charge does not
+            // include this line and its price is set to 0, so a higher quantity would be delivered free.
+            if ($product && !BillwerkConfirmationGuard::hasSingleSubscriptionLine($cart->getProducts(), BillwerkChargeAmount::subscriptionProductIds($cart))) {
+                $this->refuse($cart, 'the cart has more than one subscription line or a subscription quantity other than 1', $this->undoChargeCallback($invoice, $cart));
+            }
             if ($product && !BillwerkSubscriptionSubscriptions::getById($sub_handle)) {
                 $resolved = BillwerkHandle::resolveCustomer($customer);
                 if (null === $resolved || !$resolved['exists']) {

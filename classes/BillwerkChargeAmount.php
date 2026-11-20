@@ -8,6 +8,25 @@
 class BillwerkChargeAmount
 {
     /**
+     * FP-41: the ids of the subscription products in the cart.
+     *
+     * @param Cart $cart
+     *
+     * @return int[]
+     */
+    public static function subscriptionProductIds($cart)
+    {
+        $ids = [];
+        foreach ($cart->getProducts() as $product) {
+            if (BillwerkSubscriptionProduct::getByShopProductId($product['id_product'], $cart->id_shop)) {
+                $ids[] = (int) $product['id_product'];
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
      * @param Cart $cart
      *
      * @return int amount in minor units (for example cents)
