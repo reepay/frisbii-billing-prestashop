@@ -1,6 +1,7 @@
 <?php
 
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkChargeAmount.php';
+include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkHandle.php';
 
 class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontControllerCore
 {
@@ -76,10 +77,14 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
 
         $customer = $this->context->customer;
         $email = $customer->email;
-        $customer_handle = 'cust-'.$customer->id;
-        $api_customer = BillwerkPlusApi::getCustomer($customer_handle);
+        // FP-39: an existing Frisbii customer is reused only when it has this customer's email
+        $resolved = BillwerkHandle::resolveCustomer($customer);
+        if (null === $resolved) {
+            return ['code' => 0, 'response' => null];
+        }
+        $customer_handle = $resolved['handle'];
 
-        if (200 == $api_customer['code']) {
+        if ($resolved['exists']) {
             $customer_data = $customer_handle;
         } else {
             $customer_data = ['email' => $email,
@@ -89,7 +94,7 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
         $data = [
             'prepare_subscription' => [
                 'plan' => $product['plan_handle'],
-                'handle' => 'sub-'.$cart->id,
+                'handle' => BillwerkHandle::subscription($cart->id),
             ],
             'accept_url' => $this->context->link->getModuleLink('billwerksubscription', 'confirmation', ['t' => 's'], true),
             'cancel_url' => $this->context->link->getModuleLink('billwerksubscription', 'cancel', [], true),
@@ -123,14 +128,20 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
 
         $customer = $this->context->customer;
 
+        // FP-39: same customer rule as the subscription session
+        $resolved = BillwerkHandle::resolveCustomer($customer);
+        if (null === $resolved) {
+            return ['code' => 0, 'response' => null];
+        }
+
         $data = [
             'order' => [
-                'handle' => $cart->id,
+                'handle' => BillwerkHandle::charge($cart->id),
                 'amount' => $amount,
                 'currency' => $this->context->currency->iso_code,
                 'customer' => [
                     'email' => $customer->email,
-                    'handle' => 'cust-'.$customer->id,
+                    'handle' => $resolved['handle'],
                     'first_name' => $customer->firstname,
                     'last_name' => $customer->lastname,
                     'country' => $iso_code,

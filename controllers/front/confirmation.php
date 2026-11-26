@@ -2,6 +2,7 @@
 
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkConfirmationGuard.php';
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkChargeAmount.php';
+include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkHandle.php';
 
 class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontControllerCore
 {
@@ -24,17 +25,19 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
         }
 
         if ('ch' == $order_type) {
-            $cart_id = Tools::getValue('invoice');
-            if (!is_string($cart_id) || !ctype_digit($cart_id)) {
+            // FP-39: the charge handle is "<prefix of this shop>-<cart id>"; any other handle is not ours
+            $charge_handle = Tools::getValue('invoice');
+            $cart_id = BillwerkHandle::cartIdOf($charge_handle, 'charge');
+            if (null === $cart_id) {
                 $this->backToCheckout();
             }
 
-            $invoice = BillwerkPlusApi::getInvoice($cart_id);
+            $invoice = BillwerkPlusApi::getInvoice($charge_handle);
             $invoice = $invoice['response'] ?? null;
 
-            $cart = new Cart((int) $cart_id);
+            $cart = new Cart($cart_id);
             if (!Validate::isLoadedObject($cart)
-                || !BillwerkConfirmationGuard::isPaidInvoice($invoice, $cart->id)
+                || !BillwerkConfirmationGuard::isPaidInvoice($invoice, $charge_handle)
                 || !BillwerkConfirmationGuard::ownsCart($session_customer_id, $cart->id_customer)) {
                 $this->backToCheckout();
             }
@@ -52,9 +55,13 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
 
             $product = $this->module->getSubscriptionProduct($cart);
             $customer = new Customer($cart->id_customer);
-            $sub_handle = 'sub-'.$cart->id;
+            $sub_handle = BillwerkHandle::subscription($cart->id);
             if ($product && !BillwerkSubscriptionSubscriptions::getById($sub_handle)) {
-                $customer_handle = 'cust-'.$customer->id;
+                $resolved = BillwerkHandle::resolveCustomer($customer);
+                if (null === $resolved || !$resolved['exists']) {
+                    $this->refuse($cart, 'the Frisbii customer could not be found', $this->undoChargeCallback($invoice, $cart));
+                }
+                $customer_handle = $resolved['handle'];
                 $source = $this->getVerifiedPaymentMethod(Tools::getValue('payment_method'), $customer_handle);
                 if (null === $source) {
                     // The charge is paid and owned by this customer, so release it instead of keeping it
@@ -86,18 +93,20 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
         }
 
         if ('s' == $order_type) {
+            // FP-39: the handle is "sub-<prefix of this shop>-<cart id>"; any other handle is not ours
             $sub_handle = Tools::getValue('subscription');
-            if (!BillwerkSubscriptionSubscriptions::isValidHandle($sub_handle)) {
+            $sub_cart_id = BillwerkHandle::cartIdOf($sub_handle, 'subscription');
+            if (null === $sub_cart_id) {
                 $this->backToCheckout();
             }
 
             $subscription = BillwerkPlusApi::getSubscription($sub_handle);
             $subscription = $subscription['response'] ?? null;
 
-            $cart = new Cart((int) substr($sub_handle, 4));
+            $cart = new Cart($sub_cart_id);
             if (!Validate::isLoadedObject($cart)
                 || !BillwerkConfirmationGuard::ownsCart($session_customer_id, $cart->id_customer)
-                || !BillwerkConfirmationGuard::isSubscriptionOf($subscription, $sub_handle, 'cust-'.$cart->id_customer)) {
+                || !BillwerkConfirmationGuard::isSubscriptionOf($subscription, $sub_handle, $this->customerHandleOf($cart))) {
                 $this->backToCheckout();
             }
 
@@ -190,10 +199,10 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
     {
         return function () use ($invoice, $cart) {
             if ('settled' === $invoice['state']) {
-                return BillwerkPlusApi::refundInvoice((string) $cart->id);
+                return BillwerkPlusApi::refundInvoice(BillwerkHandle::charge($cart->id));
             }
 
-            return BillwerkPlusApi::cancelCharge((string) $cart->id);
+            return BillwerkPlusApi::cancelCharge(BillwerkHandle::charge($cart->id));
         };
     }
 
@@ -213,6 +222,16 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
 
         $back = $this->context->link->getModuleLink('billwerksubscription', 'confirmation', $query, true);
         Tools::redirect($this->context->link->getPageLink('authentication', true, null, ['back' => $back]));
+    }
+
+    /**
+     * FP-39: the Frisbii customer handle of the cart owner, or null when it cannot be told.
+     */
+    private function customerHandleOf($cart)
+    {
+        $resolved = BillwerkHandle::resolveCustomer(new Customer((int) $cart->id_customer));
+
+        return null !== $resolved && $resolved['exists'] ? $resolved['handle'] : null;
     }
 
     private function backToCheckout()

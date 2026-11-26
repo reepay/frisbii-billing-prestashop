@@ -29,6 +29,7 @@ class BillwerkSubscriptionSubscriptions extends ObjectModel
 
     /**
      * RSCC-001: a subscription handle is "sub-" followed by digits. Anything else must never reach a query.
+     * FP-39: new handles are "sub-<6 letters or digits>-<digits>"; the old format stays valid for existing rows.
      *
      * @param mixed $handle
      *
@@ -36,7 +37,7 @@ class BillwerkSubscriptionSubscriptions extends ObjectModel
      */
     public static function isValidHandle($handle)
     {
-        return is_string($handle) && 1 === preg_match('/^sub-[0-9]+$/D', $handle);
+        return is_string($handle) && 1 === preg_match('/^sub-([a-z0-9]{6}-)?[0-9]+$/D', $handle);
     }
 
     public static function getById($sub_handle)
