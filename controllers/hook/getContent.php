@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 class BillwerkSubscriptionGetContentController
 {
     public function __construct($module, $file, $path)
@@ -48,11 +52,12 @@ class BillwerkSubscriptionGetContentController
                 'input' => [
                     [
                         'col' => 3,
-                        'type' => 'text',
+                        // FP-43: never send the saved key back to the browser
+                        'type' => 'password',
                         'name' => 'BILLWERK_PRIVATE_API_KEY',
-                        'prefix' => '<i class="icon icon-key"></i>',
                         'label' => $this->module->l('Private API Key'),
-                        'desc' => $this->module->l('You can find this at your Frisbii Dashboard under "Configurations->Integraion and tools->API credentials"'),
+                        'desc' => $this->module->l('You can find this at your Frisbii Dashboard under "Configurations->Integraion and tools->API credentials"')
+                            .' '.$this->savedKeyHint(),
                     ],
                     [
                         'type' => 'switch',
@@ -142,8 +147,10 @@ class BillwerkSubscriptionGetContentController
         $helper->submit_action = 'submitBillwerkSubscriptionModule';
 
         $helper->token = Tools::getAdminTokenLite('AdminModules');
+        $fields_value = $this->getConfigFormValues();
+        $fields_value['BILLWERK_PRIVATE_API_KEY'] = '';
         $helper->tpl_vars = [
-            'fields_value' => $this->getConfigFormValues(),
+            'fields_value' => $fields_value,
         ];
 
         return $helper->generateForm([$fields_form]);
@@ -164,8 +171,28 @@ class BillwerkSubscriptionGetContentController
     {
         $form_values = $this->getConfigFormValues();
         foreach (array_keys($form_values) as $key) {
+            // FP-43: the key field is always shown empty, so an empty value keeps the saved key
+            if ('BILLWERK_PRIVATE_API_KEY' === $key && '' === trim((string) Tools::getValue($key))) {
+                continue;
+            }
             Configuration::updateValue($key, Tools::getValue($key));
         }
+    }
+
+    /**
+     * FP-43: show only the start and the end of the saved key, so the admin can see which key is in use.
+     */
+    protected function savedKeyHint()
+    {
+        $key = (string) Configuration::get('BILLWERK_PRIVATE_API_KEY');
+        if (strlen($key) < 12) {
+            return '' === $key ? $this->module->l('No key is saved.') : $this->module->l('A key is saved. Leave the field empty to keep it.');
+        }
+
+        return sprintf(
+            $this->module->l('Saved key: %s. Leave the field empty to keep it.'),
+            substr($key, 0, 5).'...'.substr($key, -4)
+        );
     }
 
     protected function updateWebhooks()

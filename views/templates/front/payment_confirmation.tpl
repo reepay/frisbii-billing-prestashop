@@ -1,6 +1,6 @@
 {capture name=path}
     <a href="{$link->getPageLink('order', true, NULL, "step=3")|escape:'html':'UTF-8'}"
-       title="{l s='Go back to the Checkout' mod='billwerksubscription'}" xmlns="http://www.w3.org/1999/html">{l s='Checkout' mod='billwerksubscription'}</a><span class="navigation-pipe">{$navigationPipe}</span>{l s='Frisbii Optimize' mod='billwerksubscription'}
+       title="{l s='Go back to the Checkout' mod='billwerksubscription'}" xmlns="http://www.w3.org/1999/html">{l s='Checkout' mod='billwerksubscription'}</a><span class="navigation-pipe">{$navigationPipe|escape:'html':'UTF-8'}</span>{l s='Frisbii Optimize' mod='billwerksubscription'}
 {/capture}
 
 <h1 class="page-heading">{l s='Order summary' mod='billwerksubscription'}</h1>
@@ -12,7 +12,7 @@
     <div class="bootstrap">
         <div class="alert alert-danger">
             <button type="button" class="close" data-dismiss="alert">×</button>
-            {$is_error}
+            {$is_error|escape:'html':'UTF-8'}
         </div>
     </div>
 {/if}
@@ -22,7 +22,7 @@
 <div class="box">
      <h3 class="page-subheading">{l s='Frisbii Optimize' mod='billwerksubscription'}</h3>
     <div style="height: 100px;">
-        <img id="hp" src="{{$img}}" style="margin-right:20px; width: 100px; height: 100px;"/>
+        <img id="hp" src="{$img|escape:'html':'UTF-8'}" style="margin-right:20px; width: 100px; height: 100px;"/>
         <strong class="dark"> Press confirm order button to finish order with Frisbii Optimize </strong>
         <p> You will be redirected to Frisbii Optimize payment window.  </p>
         <p>After payment is finished you will be redirected back to the shop</p>

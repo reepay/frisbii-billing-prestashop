@@ -1,4 +1,12 @@
 ## Changelog
+v 1.1.4
+- [Fix] - One order and one subscription row per paid cart, also when the return page is called twice at the same time (cart lock); the same for a renewal webhook sent twice (invoice lock). UNIQUE key on the subscription handle (upgrade 1.1.4 removes old duplicates first).
+- [Fix] - The stock given back for the subscription product uses the line quantity and only changes the subscription line.
+- [Security] - The private API key is no longer sent to the browser in the configuration form; an empty field keeps the saved key.
+- [Security] - Debug logs no longer dump full API requests and answers (no customer e-mail in the log); API errors are logged with severity Error.
+- [Fix] - Frisbii API calls have a 10 s connect and 30 s total time-out, and network errors are logged.
+- [Security] - _PS_VERSION_ guard in every PHP file, classes/index.php added, all template output escaped.
+
 v 1.1.3
 - [Fix] - Payment improvements
 - [Fix] - Fixed the broken styling of the My Subscription menu (My account page)

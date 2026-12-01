@@ -1,8 +1,13 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkConfirmationGuard.php';
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkChargeAmount.php';
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkHandle.php';
+include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkLock.php';
 
 class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontControllerCore
 {
@@ -41,6 +46,9 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
                 || !BillwerkConfirmationGuard::ownsCart($session_customer_id, $cart->id_customer)) {
                 $this->backToCheckout();
             }
+
+            // FP-43: one request per cart at a time; a request that waited finds the order already made
+            $this->enterCart($cart);
 
             // The cart must still need exactly what was paid (FP-34)
             $cart_currency = new Currency((int) $cart->id_currency);
@@ -115,6 +123,9 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
                 $this->backToCheckout();
             }
 
+            // FP-43: one request per cart at a time; a request that waited finds the order already made
+            $this->enterCart($cart);
+
             // The cart must still hold only the subscription product the session was created for (FP-34)
             $products = $cart->getProducts();
             $product = current($products);
@@ -160,11 +171,39 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
                 null, null, (int) $currency->id, false, $customer->secure_key);
         }
 
+        $this->toOrderConfirmation($cart);
+    }
+
+    /**
+     * FP-43: hold a lock on the cart until this request ends. Without it, two returns for the same cart (double
+     * click, reload, replay) can both pass orderExists() and both call saveSubscription() and validateOrder().
+     * Called only after the cart owner was checked.
+     */
+    private function enterCart($cart)
+    {
+        if (!BillwerkLock::acquire('cart-'.(int) $cart->id)) {
+            PrestaShopLogger::addLog(
+                sprintf('Frisbii Subscription: cart %d is still busy in another request; the customer was sent back to the checkout', (int) $cart->id),
+                2,
+                null,
+                'Cart',
+                (int) $cart->id,
+                true
+            );
+            $this->backToCheckout();
+        }
+        if ($cart->orderExists()) {
+            $this->toOrderConfirmation($cart);
+        }
+    }
+
+    private function toOrderConfirmation($cart)
+    {
         Tools::redirect('index.php?controller=order-confirmation&id_cart='.
             (int) $cart->id.'&id_module='.
             (int) $this->module->id.'&id_order='.
             (int) Order::getIdByCartId((int) $cart->id).'&key='.
-            $customer->secure_key);
+            $this->context->customer->secure_key);
     }
 
     /**

@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkChargeAmount.php';
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkConfirmationGuard.php';
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkHandle.php';
@@ -66,7 +70,7 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
             Tools::redirect($response['response']['url']);
         } else {
             if (Configuration::get('BILLWERKSUBSCRIPTION_DEBUG_ENABLED')) {
-                PrestaShopLogger::addLOg('Subscription response params: '.print_r($response, true), 3);
+                PrestaShopLogger::addLog('Frisbii Subscription: checkout session failed ('.BillwerkConfirmationGuard::describeFailure($response).')', 3);
             }
             $this->module->setFlashMessage('frisbii_checkout_error', 'Some error occurred.');
             // The legacy payment page template does not exist in PS 1.7+/8/9: go back to the checkout.
@@ -115,7 +119,10 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
         }
 
         if (Configuration::get('BILLWERKSUBSCRIPTION_DEBUG_ENABLED')) {
-            PrestaShopLogger::addLOg('Subscription request params: '.print_r($data, true), 1);
+            // FP-43: never log the customer data (e-mail) of the request
+            PrestaShopLogger::addLog('Frisbii Subscription: checkout session request, plan '.$data['prepare_subscription']['plan']
+                .', handle '.$data['prepare_subscription']['handle']
+                .(isset($data['prepare_subscription']['create_customer']) ? ', new Frisbii customer' : ', customer '.$data['prepare_subscription']['customer']), 1);
         }
 
         return BillwerkPlusApi::createSubscriptionSession($data);

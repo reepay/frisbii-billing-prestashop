@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 class BillwerkConfirmationGuard
 {
     const PAID_INVOICE_STATES = ['authorized', 'settled'];

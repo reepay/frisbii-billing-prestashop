@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 /**
  * The amount of the Frisbii charge session for a mixed cart (non-subscription products plus shipping).
  * validation.php sends it when the session is created, and confirmation.php compares it with the paid

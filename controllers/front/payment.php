@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 class BillwerkSubscriptionPaymentModuleFrontController extends ModuleFrontControllerCore
 {
     public $display_column_left = false;

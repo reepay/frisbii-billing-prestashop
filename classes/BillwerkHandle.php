@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 /**
  * FP-39: Frisbii handles that only this installation can make.
  *

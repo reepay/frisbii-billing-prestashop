@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkWebhookSignatureVerifier.php';
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkWebhookSecretManager.php';
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkWebhookAuthenticator.php';

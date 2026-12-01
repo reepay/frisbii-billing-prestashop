@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 class BillwerkPlusApi
 {
     protected static function curlSession()
@@ -17,8 +21,29 @@ class BillwerkPlusApi
         curl_setopt($ch, CURLOPT_USERPWD, $privateApiKey.':');
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_CAINFO, _PS_CACHE_CA_CERT_FILE_);
+        // FP-43: never let a slow or dead Frisbii API hold the customer's request until PHP's own limit
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
 
         return $ch;
+    }
+
+    /**
+     * FP-43: run the request. A network error (time-out, DNS, TLS) is logged and gives false.
+     *
+     * @return string|false
+     */
+    protected static function exec($ch)
+    {
+        $result = curl_exec($ch);
+        if (false === $result) {
+            PrestaShopLogger::addLog(
+                sprintf('Frisbii Subscription: API request failed (curl error %d: %s)', curl_errno($ch), substr(curl_error($ch), 0, 200)),
+                3
+            );
+        }
+
+        return $result;
     }
 
     /**
@@ -74,7 +99,7 @@ class BillwerkPlusApi
         curl_setopt($ch, CURLOPT_URL, 'https://api.reepay.com/v1/charge/'.$orderId);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'GET');
 
-        $result = json_decode(curl_exec($ch));
+        $result = json_decode((string) self::exec($ch));
 
         return $result;
     }
@@ -84,7 +109,7 @@ class BillwerkPlusApi
         $ch = self::curlSession();
         curl_setopt($ch, CURLOPT_URL, 'https://api.reepay.com/v1/plan?only_active=true');
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'GET');
-        $result = json_decode(curl_exec($ch));
+        $result = json_decode((string) self::exec($ch));
 
         return $result;
     }
@@ -97,7 +122,7 @@ class BillwerkPlusApi
         $ch = self::curlSession();
         curl_setopt($ch, CURLOPT_URL, "https://api.reepay.com/v1/plan/{$handle}/current");
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'GET');
-        $result = json_decode(curl_exec($ch), true);
+        $result = json_decode((string) self::exec($ch), true);
 
         return $result;
     }
@@ -142,7 +167,11 @@ class BillwerkPlusApi
 
     protected static function handleResponse($ch)
     {
-        $result = curl_exec($ch);
+        $result = self::exec($ch);
+        if (false === $result) {
+            // Same shape as rejected(): callers already treat code 0 as a failed call
+            return ['response' => null, 'code' => 0];
+        }
         $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 
         return ['response' => json_decode($result, true), 'code' => $code];
