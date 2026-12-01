@@ -210,8 +210,12 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
      * The cart lock is held by another request. The customer has paid and the first request may still be working
      * (a Frisbii call can take 30 s). Never send them to the checkout: look for the order, wait once or twice more,
      * then show the orders.
+     *
+     * @param string|null $oldHandle set for an old-handle return: the existing order is then not shown at once,
+     *                               because this payment may be a second charge that undoOldHandle() must still
+     *                               check and release (Bugbot). The same URL is tried again instead.
      */
-    private function cartBusy($cart)
+    private function cartBusy($cart, $oldHandle = null)
     {
         PrestaShopLogger::addLog(
             sprintf('Frisbii Subscription: cart %d is still busy in another request', (int) $cart->id),
@@ -221,7 +225,7 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
             (int) $cart->id,
             true
         );
-        if ($cart->orderExists()) {
+        if (null === $oldHandle && $cart->orderExists()) {
             $this->toOrderConfirmation($cart);
         }
         $attempt = (int) Tools::getValue('wait');
@@ -229,6 +233,16 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
             $query = $this->returnQuery(Tools::getValue('t'));
             $query['wait'] = $attempt + 1;
             Tools::redirect($this->context->link->getModuleLink('billwerksubscription', 'confirmation', $query, true));
+        }
+        if (null !== $oldHandle) {
+            PrestaShopLogger::addLog(
+                sprintf('Frisbii Subscription: the old payment %s of cart %d could not be checked (cart busy). If the cart has an order from another payment, cancel or refund %s by hand', $oldHandle, (int) $cart->id, $oldHandle),
+                3,
+                null,
+                'Cart',
+                (int) $cart->id,
+                true
+            );
         }
         Tools::redirect($this->context->link->getPageLink('history', true));
     }
@@ -250,7 +264,7 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
             return;
         }
         if (!BillwerkLock::acquire('cart-'.(int) $cart->id)) {
-            $this->cartBusy($cart);
+            $this->cartBusy($cart, $handle);
         }
         // The cart may already have an order. If that order was made with this very payment (before the upgrade), show
         // it. If it was made with another payment, this old payment is a second charge and is released below, so the
