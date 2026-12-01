@@ -1,7 +1,13 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkConfirmationGuard.php';
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkChargeAmount.php';
+include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkHandle.php';
+include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkLock.php';
 
 class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontControllerCore
 {
@@ -24,20 +30,26 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
         }
 
         if ('ch' == $order_type) {
-            $cart_id = Tools::getValue('invoice');
-            if (!is_string($cart_id) || !ctype_digit($cart_id)) {
+            // FP-39: the charge handle is "<prefix of this shop>-<cart id>"; any other handle is not ours
+            $charge_handle = Tools::getValue('invoice');
+            $cart_id = BillwerkHandle::cartIdOf($charge_handle, 'charge');
+            if (null === $cart_id) {
+                $this->undoOldHandle('ch', $charge_handle, $session_customer_id);
                 $this->backToCheckout();
             }
 
-            $invoice = BillwerkPlusApi::getInvoice($cart_id);
+            $invoice = BillwerkPlusApi::getInvoice($charge_handle);
             $invoice = $invoice['response'] ?? null;
 
-            $cart = new Cart((int) $cart_id);
+            $cart = new Cart($cart_id);
             if (!Validate::isLoadedObject($cart)
-                || !BillwerkConfirmationGuard::isPaidInvoice($invoice, $cart->id)
+                || !BillwerkConfirmationGuard::isPaidInvoice($invoice, $charge_handle)
                 || !BillwerkConfirmationGuard::ownsCart($session_customer_id, $cart->id_customer)) {
                 $this->backToCheckout();
             }
+
+            // FP-43: one request per cart at a time; a request that waited finds the order already made
+            $this->enterCart($cart);
 
             // The cart must still need exactly what was paid (FP-34)
             $cart_currency = new Currency((int) $cart->id_currency);
@@ -52,9 +64,18 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
 
             $product = $this->module->getSubscriptionProduct($cart);
             $customer = new Customer($cart->id_customer);
-            $sub_handle = 'sub-'.$cart->id;
+            $sub_handle = BillwerkHandle::subscription($cart->id);
+            // FP-41: one subscription line with quantity 1, as in the subscription-only cart. The charge does not
+            // include this line and its price is set to 0, so a higher quantity would be delivered free.
+            if ($product && !BillwerkConfirmationGuard::hasSingleSubscriptionLine($cart->getProducts(), BillwerkChargeAmount::subscriptionProductIds($cart))) {
+                $this->refuse($cart, 'the cart has more than one subscription line or a subscription quantity other than 1', $this->undoChargeCallback($invoice, $cart));
+            }
             if ($product && !BillwerkSubscriptionSubscriptions::getById($sub_handle)) {
-                $customer_handle = 'cust-'.$customer->id;
+                $resolved = BillwerkHandle::resolveCustomer($customer);
+                if (null === $resolved || !$resolved['exists']) {
+                    $this->refuse($cart, 'the Frisbii customer could not be found', $this->undoChargeCallback($invoice, $cart));
+                }
+                $customer_handle = $resolved['handle'];
                 $source = $this->getVerifiedPaymentMethod(Tools::getValue('payment_method'), $customer_handle);
                 if (null === $source) {
                     // The charge is paid and owned by this customer, so release it instead of keeping it
@@ -66,26 +87,59 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
                 $data['customer'] = $customer_handle;
                 $data['source'] = $source;
                 $result = $this->module->createSubscription($data);
-                if (isset($result['response']['handle'])) {
-                    BillwerkSubscriptionSubscriptions::saveSubscription($cart->id_shop, $cart->id, $product['id_product'],
-                        $data['handle'], $product['plan_handle'], $customer_handle, $customer->id);
+                if (!BillwerkConfirmationGuard::isSubscriptionCreated($result, $sub_handle)) {
+                    // FP-37: the answer was an error or got lost. The subscription may still exist (a retry or a
+                    // time-out), so ask Frisbii once. If it is not there, no order is made: the product is priced 0
+                    // and would be delivered free.
+                    $existing = BillwerkPlusApi::getSubscription($sub_handle);
+                    if (!BillwerkConfirmationGuard::isSubscriptionOf($existing['response'] ?? null, $sub_handle, $customer_handle)) {
+                        $this->refuse(
+                            $cart,
+                            'the subscription could not be created ('.BillwerkConfirmationGuard::describeFailure($result).')',
+                            $this->undoChargeCallback($invoice, $cart)
+                        );
+                    }
                 }
+
+                BillwerkSubscriptionSubscriptions::saveSubscription($cart->id_shop, $cart->id, $product['id_product'],
+                    $data['handle'], $product['plan_handle'], $customer_handle, $customer->id);
             }
         }
 
         if ('s' == $order_type) {
+            // FP-39: the handle is "sub-<prefix of this shop>-<cart id>"; any other handle is not ours
             $sub_handle = Tools::getValue('subscription');
-            if (!BillwerkSubscriptionSubscriptions::isValidHandle($sub_handle)) {
+            $sub_cart_id = BillwerkHandle::cartIdOf($sub_handle, 'subscription');
+            if (null === $sub_cart_id) {
+                $this->undoOldHandle('s', $sub_handle, $session_customer_id);
                 $this->backToCheckout();
             }
 
             $subscription = BillwerkPlusApi::getSubscription($sub_handle);
             $subscription = $subscription['response'] ?? null;
 
-            $cart = new Cart((int) substr($sub_handle, 4));
+            $cart = new Cart($sub_cart_id);
             if (!Validate::isLoadedObject($cart)
-                || !BillwerkConfirmationGuard::ownsCart($session_customer_id, $cart->id_customer)
-                || !BillwerkConfirmationGuard::isSubscriptionOf($subscription, $sub_handle, 'cust-'.$cart->id_customer)) {
+                || !BillwerkConfirmationGuard::ownsCart($session_customer_id, $cart->id_customer)) {
+                $this->backToCheckout();
+            }
+
+            // FP-43: one request per cart at a time; a request that waited finds the order already made
+            $this->enterCart($cart);
+
+            // FP-39: the subscription must belong to the Frisbii customer of the cart owner. When Frisbii gives no
+            // answer (time-out, 5xx) the customer is looked up once more; if it still fails the subscription is
+            // live and paid, so it is ended and refunded, as in the mixed cart (Bugbot)
+            $customer_handle = $this->customerHandleOf($cart);
+            if (null === $customer_handle) {
+                $customer_handle = $this->customerHandleOf($cart);
+            }
+            if (null === $customer_handle) {
+                $this->refuse($cart, 'the Frisbii customer could not be found', function () use ($sub_handle) {
+                    return BillwerkPlusApi::expireSubscription($sub_handle, 'full_refund');
+                });
+            }
+            if (!BillwerkConfirmationGuard::isSubscriptionOf($subscription, $sub_handle, $customer_handle)) {
                 $this->backToCheckout();
             }
 
@@ -134,11 +188,136 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
                 null, null, (int) $currency->id, false, $customer->secure_key);
         }
 
+        $this->toOrderConfirmation($cart);
+    }
+
+    /**
+     * FP-43: hold a lock on the cart until this request ends. Without it, two returns for the same cart (double
+     * click, reload, replay) can both pass orderExists() and both call saveSubscription() and validateOrder().
+     * Called only after the cart owner was checked.
+     */
+    private function enterCart($cart)
+    {
+        if (!BillwerkLock::acquire('cart-'.(int) $cart->id)) {
+            $this->cartBusy($cart);
+        }
+        if ($cart->orderExists()) {
+            $this->toOrderConfirmation($cart);
+        }
+    }
+
+    /**
+     * The cart lock is held by another request. The customer has paid and the first request may still be working
+     * (a Frisbii call can take 30 s). Never send them to the checkout: look for the order, wait once or twice more,
+     * then show the orders.
+     *
+     * @param string|null $oldHandle set for an old-handle return: the existing order is then not shown at once,
+     *                               because this payment may be a second charge that undoOldHandle() must still
+     *                               check and release (Bugbot). The same URL is tried again instead.
+     */
+    private function cartBusy($cart, $oldHandle = null)
+    {
+        PrestaShopLogger::addLog(
+            sprintf('Frisbii Subscription: cart %d is still busy in another request', (int) $cart->id),
+            2,
+            null,
+            'Cart',
+            (int) $cart->id,
+            true
+        );
+        if (null === $oldHandle && $cart->orderExists()) {
+            $this->toOrderConfirmation($cart);
+        }
+        $attempt = (int) Tools::getValue('wait');
+        if ($attempt < 2) {
+            $query = $this->returnQuery(Tools::getValue('t'));
+            $query['wait'] = $attempt + 1;
+            Tools::redirect($this->context->link->getModuleLink('billwerksubscription', 'confirmation', $query, true));
+        }
+        if (null !== $oldHandle) {
+            PrestaShopLogger::addLog(
+                sprintf('Frisbii Subscription: the old payment %s of cart %d could not be checked (cart busy). If the cart has an order from another payment, cancel or refund %s by hand', $oldHandle, (int) $cart->id, $oldHandle),
+                3,
+                null,
+                'Cart',
+                (int) $cart->id,
+                true
+            );
+        }
+        Tools::redirect($this->context->link->getPageLink('history', true));
+    }
+
+    /**
+     * Bugbot: a payment that was started before the upgrade to 1.1.4 comes back with an old handle ("<cart id>" or
+     * "sub-<cart id>"). Such a handle is not proven to be this shop's, so no order is made. But when the cart is the
+     * session customer's and Frisbii shows the payment as paid by the same Frisbii customer, it is released or
+     * refunded instead of being left live.
+     */
+    private function undoOldHandle($order_type, $handle, $session_customer_id)
+    {
+        $pattern = 'ch' === $order_type ? '/^([1-9][0-9]{0,9})$/D' : '/^sub-([1-9][0-9]{0,9})$/D';
+        if (!is_string($handle) || 1 !== preg_match($pattern, $handle, $m)) {
+            return;
+        }
+        $cart = new Cart((int) $m[1]);
+        if (!Validate::isLoadedObject($cart) || !BillwerkConfirmationGuard::ownsCart($session_customer_id, $cart->id_customer)) {
+            return;
+        }
+        if (!BillwerkLock::acquire('cart-'.(int) $cart->id)) {
+            $this->cartBusy($cart, $handle);
+        }
+        // The cart may already have an order. If that order was made with this very payment (before the upgrade), show
+        // it. If it was made with another payment, this old payment is a second charge and is released below, so the
+        // customer is not charged twice (Bugbot).
+        if ($cart->orderExists() && $this->orderMadeWith($cart, $order_type, $handle)) {
+            $this->toOrderConfirmation($cart);
+        }
+        $customer_handle = $this->customerHandleOf($cart);
+        if (null === $customer_handle) {
+            return;
+        }
+
+        $reason = 'the payment was started before the upgrade to 1.1.4 and has an old handle ('.$handle.')';
+        if ('ch' === $order_type) {
+            $answer = BillwerkPlusApi::getInvoice($handle);
+            $invoice = $answer['response'] ?? null;
+            if (!BillwerkConfirmationGuard::isPaidInvoice($invoice, $handle) || ($invoice['customer'] ?? null) !== $customer_handle) {
+                return;
+            }
+            $this->refuse($cart, $reason, $this->undoChargeCallback($invoice, $cart, $handle), true);
+        }
+
+        $answer = BillwerkPlusApi::getSubscription($handle);
+        if (!BillwerkConfirmationGuard::isSubscriptionOf($answer['response'] ?? null, $handle, $customer_handle)) {
+            return;
+        }
+        $this->refuse($cart, $reason, function () use ($handle) {
+            return BillwerkPlusApi::expireSubscription($handle, 'full_refund');
+        }, true);
+    }
+
+    /**
+     * True when the order of this cart was made with this payment handle (or when that cannot be told: then nothing
+     * is refunded). The order hook stores the charge handle ("ch") or the subscription handle ("s") of the return URL.
+     */
+    private function orderMadeWith($cart, $order_type, $handle)
+    {
+        $row = BillwerkSubscriptionOrder::getByShppIdOrderId((int) $cart->id_shop, (int) Order::getIdByCartId((int) $cart->id));
+        if (!is_array($row)) {
+            return true;
+        }
+        $stored = 'ch' === $order_type ? ($row['inv_handle'] ?? '') : ($row['sub_handle'] ?? '');
+
+        return $stored === $handle;
+    }
+
+    private function toOrderConfirmation($cart)
+    {
         Tools::redirect('index.php?controller=order-confirmation&id_cart='.
             (int) $cart->id.'&id_module='.
             (int) $this->module->id.'&id_order='.
             (int) Order::getIdByCartId((int) $cart->id).'&key='.
-            $customer->secure_key);
+            $this->context->customer->secure_key);
     }
 
     /**
@@ -147,10 +326,10 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
      *
      * @param callable|null $undo returns the Frisbii API answer of the cancel or refund call
      */
-    private function refuse($cart, $reason, $undo = null)
+    private function refuse($cart, $reason, $undo = null, $undoWithOrder = false)
     {
-        // Never undo a payment that already has an order
-        if (null !== $undo && !$cart->orderExists()) {
+        // Never undo a payment that already has an order, unless the caller knows this payment is a second one
+        if (null !== $undo && ($undoWithOrder || !$cart->orderExists())) {
             $answer = $undo();
             $code = (int) ($answer['code'] ?? 0);
             $reason .= 200 === $code
@@ -166,6 +345,9 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
             (int) $cart->id,
             true
         );
+        if ($undoWithOrder && $cart->orderExists()) {
+            $this->toOrderConfirmation($cart);
+        }
         $this->backToCheckout();
     }
 
@@ -174,14 +356,16 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
      *
      * @return callable
      */
-    private function undoChargeCallback($invoice, $cart)
+    private function undoChargeCallback($invoice, $cart, $handle = null)
     {
-        return function () use ($invoice, $cart) {
+        $handle = null === $handle ? BillwerkHandle::charge($cart->id) : $handle;
+
+        return function () use ($invoice, $handle) {
             if ('settled' === $invoice['state']) {
-                return BillwerkPlusApi::refundInvoice((string) $cart->id);
+                return BillwerkPlusApi::refundInvoice($handle);
             }
 
-            return BillwerkPlusApi::cancelCharge((string) $cart->id);
+            return BillwerkPlusApi::cancelCharge($handle);
         };
     }
 
@@ -191,6 +375,17 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
      */
     private function loginAndReturn($order_type)
     {
+        $back = $this->context->link->getModuleLink('billwerksubscription', 'confirmation', $this->returnQuery($order_type), true);
+        Tools::redirect($this->context->link->getPageLink('authentication', true, null, ['back' => $back]));
+    }
+
+    /**
+     * The query of this confirmation page, so the customer can be brought back to it.
+     *
+     * @return array
+     */
+    private function returnQuery($order_type)
+    {
         $query = ['t' => $order_type];
         foreach (['invoice', 'subscription', 'payment_method'] as $key) {
             $value = Tools::getValue($key);
@@ -199,8 +394,17 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
             }
         }
 
-        $back = $this->context->link->getModuleLink('billwerksubscription', 'confirmation', $query, true);
-        Tools::redirect($this->context->link->getPageLink('authentication', true, null, ['back' => $back]));
+        return $query;
+    }
+
+    /**
+     * FP-39: the Frisbii customer handle of the cart owner, or null when it cannot be told.
+     */
+    private function customerHandleOf($cart)
+    {
+        $resolved = BillwerkHandle::resolveCustomer(new Customer((int) $cart->id_customer));
+
+        return null !== $resolved && $resolved['exists'] ? $resolved['handle'] : null;
     }
 
     private function backToCheckout()

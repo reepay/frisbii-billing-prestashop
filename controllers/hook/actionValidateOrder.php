@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 class BillwerkSubscriptionActionValidateOrderController
 {
     public function __construct($module, $file, $path)
@@ -76,16 +80,17 @@ class BillwerkSubscriptionActionValidateOrderController
                     $order_detail_obj->unit_price_tax_incl = 0;
                     $order_detail_obj->unit_price_tax_excl = 0;
                     $order_detail_obj->save();
+
+                    // FP-43: give back the units of the subscription line only, never of another line
+                    StockAvailable::updateQuantity(
+                        $order_detail['product_id'],
+                        $order_detail['product_attribute_id'],
+                        (int) $order_detail['product_quantity'],
+                        $cart->id_shop
+                    );
                     break;
                 }
             }
-
-            StockAvailable::updateQuantity(
-                $order_detail['product_id'],
-                $order_detail['product_attribute_id'],
-                1,
-                $cart->id_shop
-            );
 
             // FP-36: store only plain handles. The order is already paid, so a bad value is dropped, not fatal.
             if (!empty($sub_id) && !BillwerkSubscriptionSubscriptions::isValidHandle($sub_id)) {

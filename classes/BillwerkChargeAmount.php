@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 /**
  * The amount of the Frisbii charge session for a mixed cart (non-subscription products plus shipping).
  * validation.php sends it when the session is created, and confirmation.php compares it with the paid
@@ -7,6 +11,25 @@
  */
 class BillwerkChargeAmount
 {
+    /**
+     * FP-41: the ids of the subscription products in the cart.
+     *
+     * @param Cart $cart
+     *
+     * @return int[]
+     */
+    public static function subscriptionProductIds($cart)
+    {
+        $ids = [];
+        foreach ($cart->getProducts() as $product) {
+            if (BillwerkSubscriptionProduct::getByShopProductId($product['id_product'], $cart->id_shop)) {
+                $ids[] = (int) $product['id_product'];
+            }
+        }
+
+        return $ids;
+    }
+
     /**
      * @param Cart $cart
      *

@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 class BillwerkSubscriptionSubscriptions extends ObjectModel
 {
     public $id;
@@ -29,6 +33,7 @@ class BillwerkSubscriptionSubscriptions extends ObjectModel
 
     /**
      * RSCC-001: a subscription handle is "sub-" followed by digits. Anything else must never reach a query.
+     * FP-39: new handles are "sub-<6 letters or digits>-<digits>"; the old format stays valid for existing rows.
      *
      * @param mixed $handle
      *
@@ -36,7 +41,7 @@ class BillwerkSubscriptionSubscriptions extends ObjectModel
      */
     public static function isValidHandle($handle)
     {
-        return is_string($handle) && 1 === preg_match('/^sub-[0-9]+$/D', $handle);
+        return is_string($handle) && 1 === preg_match('/^sub-([a-z0-9]{6}-)?[0-9]+$/D', $handle);
     }
 
     public static function getById($sub_handle)
@@ -70,6 +75,11 @@ class BillwerkSubscriptionSubscriptions extends ObjectModel
 
     public static function saveSubscription($id_shop, $id_cart, $id_product, $sub_handle, $plan_handle, $customer_handle, $presta_customer_id)
     {
+        // FP-43: one row per handle. The UNIQUE key on sub_handle (upgrade 1.1.4) also stops a parallel insert.
+        if (self::getById($sub_handle)) {
+            return;
+        }
+
         $model = new self();
         $model->id_shop = $id_shop;
         $model->id_cart = $id_cart;
@@ -80,6 +90,13 @@ class BillwerkSubscriptionSubscriptions extends ObjectModel
         $model->presta_customer_id = $presta_customer_id;
         $model->created_at = date('Y-m-d H:i:s');
         $model->updated_at = date('Y-m-d H:i:s');
-        $model->save();
+        try {
+            $saved = $model->save();
+        } catch (PrestaShopException $e) {
+            $saved = false;
+        }
+        if (!$saved) {
+            PrestaShopLogger::addLog('Frisbii Subscription: subscription '.$sub_handle.' was not saved (it may already be stored by another request).', 2, null, 'Cart', (int) $id_cart, true);
+        }
     }
 }

@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 class billwerksubscriptionPaymentReturnController
 {
     public function __construct($module, $file, $path)

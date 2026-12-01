@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 class BillwerkSubscriptionPlan
 {
     public function __construct($data)

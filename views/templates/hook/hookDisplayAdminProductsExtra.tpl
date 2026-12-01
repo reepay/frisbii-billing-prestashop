@@ -28,10 +28,10 @@
                     <select name="plan" id="billwerk_select_plan" class="form-control">
                         <option value="">{l s='----------- No plan -----------' mod='billwerksubscription'}</option>
                         {foreach $plans as $plan}
-                            <option value="{$plan->handle}" {if $plan_handle == $plan->handle} selected="selected" {/if} data-name="{$plan->name}">{$plan->name}</option>
+                            <option value="{$plan->handle|escape:'html':'UTF-8'}" {if $plan_handle == $plan->handle} selected="selected" {/if} data-name="{$plan->name|escape:'html':'UTF-8'}">{$plan->name|escape:'html':'UTF-8'}</option>
                         {/foreach}
                     </select>
-                    <input id="billwerk_plan_name" type="hidden" name="plan-name" value="{$plan->name}">
+                    <input id="billwerk_plan_name" type="hidden" name="plan-name" value="{$plan->name|escape:'html':'UTF-8'}">
                     {* Was type="submit", which submitted the whole product form instead of
                        just refreshing the plan list. Now a plain button handled via AJAX
                        in billwerksubscription.js (refreshPlanList). *}
@@ -60,10 +60,10 @@
                     class="process-icon-save"></i> {l s='Save and stay' mod='billwerksubscription'}</button>
     </div>
 </div>
-<link rel="stylesheet" type="text/css" href="{$pc_base_dir}views/css/admin/billwerksubscription-admin.css?hash={$hash}">
+<link rel="stylesheet" type="text/css" href="{$pc_base_dir|escape:'html':'UTF-8'}views/css/admin/billwerksubscription-admin.css?hash={$hash|escape:'url'}">
 <script type="text/javascript">
-    window.ajax_action_url = "{$ajax_action_url}";
+    window.ajax_action_url = "{$ajax_action_url|escape:'javascript':'UTF-8'}";
     {* Used by refreshPlanList() in billwerksubscription.js for the "Refresh list" button. *}
-    window.ajax_get_plans_url = "{$ajax_get_plans_url}";
+    window.ajax_get_plans_url = "{$ajax_get_plans_url|escape:'javascript':'UTF-8'}";
 </script>
-<script type="text/javascript" src="{$pc_base_dir}views/js/admin/billwerksubscription.js?hash={$hash}"></script>
+<script type="text/javascript" src="{$pc_base_dir|escape:'html':'UTF-8'}views/js/admin/billwerksubscription.js?hash={$hash|escape:'url'}"></script>

@@ -1,6 +1,12 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkChargeAmount.php';
+include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkConfirmationGuard.php';
+include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkHandle.php';
 
 class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontControllerCore
 {
@@ -51,7 +57,12 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
             }
             $response = $this->createSubscriptionSession($cart);
         } else {
-            // placing a mixed order
+            // placing a mixed order: the subscription line follows the same rule (FP-41)
+            if ($this->module->cartHasSubscriptionProducts($cart)
+                && !BillwerkConfirmationGuard::hasSingleSubscriptionLine($products, BillwerkChargeAmount::subscriptionProductIds($cart))) {
+                $this->module->setFlashMessage('frisbii_checkout_error', 'A subscription product can only be ordered with quantity 1.');
+                Tools::redirect(Context::getContext()->link->getPageLink('cart', true, null, ['action' => 'show']));
+            }
             $response = $this->createCheckoutSession($cart);
         }
 
@@ -59,7 +70,7 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
             Tools::redirect($response['response']['url']);
         } else {
             if (Configuration::get('BILLWERKSUBSCRIPTION_DEBUG_ENABLED')) {
-                PrestaShopLogger::addLOg('Subscription response params: '.print_r($response, true), 3);
+                PrestaShopLogger::addLog('Frisbii Subscription: checkout session failed ('.BillwerkConfirmationGuard::describeFailure($response).')', 3);
             }
             $this->module->setFlashMessage('frisbii_checkout_error', 'Some error occurred.');
             // The legacy payment page template does not exist in PS 1.7+/8/9: go back to the checkout.
@@ -76,10 +87,14 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
 
         $customer = $this->context->customer;
         $email = $customer->email;
-        $customer_handle = 'cust-'.$customer->id;
-        $api_customer = BillwerkPlusApi::getCustomer($customer_handle);
+        // FP-39: an existing Frisbii customer is reused only when it has this customer's email
+        $resolved = BillwerkHandle::resolveCustomer($customer);
+        if (null === $resolved) {
+            return ['code' => 0, 'response' => null];
+        }
+        $customer_handle = $resolved['handle'];
 
-        if (200 == $api_customer['code']) {
+        if ($resolved['exists']) {
             $customer_data = $customer_handle;
         } else {
             $customer_data = ['email' => $email,
@@ -89,7 +104,7 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
         $data = [
             'prepare_subscription' => [
                 'plan' => $product['plan_handle'],
-                'handle' => 'sub-'.$cart->id,
+                'handle' => BillwerkHandle::subscription($cart->id),
             ],
             'accept_url' => $this->context->link->getModuleLink('billwerksubscription', 'confirmation', ['t' => 's'], true),
             'cancel_url' => $this->context->link->getModuleLink('billwerksubscription', 'cancel', [], true),
@@ -104,7 +119,10 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
         }
 
         if (Configuration::get('BILLWERKSUBSCRIPTION_DEBUG_ENABLED')) {
-            PrestaShopLogger::addLOg('Subscription request params: '.print_r($data, true), 1);
+            // FP-43: never log the customer data (e-mail) of the request
+            PrestaShopLogger::addLog('Frisbii Subscription: checkout session request, plan '.$data['prepare_subscription']['plan']
+                .', handle '.$data['prepare_subscription']['handle']
+                .(isset($data['prepare_subscription']['create_customer']) ? ', new Frisbii customer' : ', customer '.$data['prepare_subscription']['customer']), 1);
         }
 
         return BillwerkPlusApi::createSubscriptionSession($data);
@@ -123,14 +141,20 @@ class BillwerkSubscriptionValidationModuleFrontController extends ModuleFrontCon
 
         $customer = $this->context->customer;
 
+        // FP-39: same customer rule as the subscription session
+        $resolved = BillwerkHandle::resolveCustomer($customer);
+        if (null === $resolved) {
+            return ['code' => 0, 'response' => null];
+        }
+
         $data = [
             'order' => [
-                'handle' => $cart->id,
+                'handle' => BillwerkHandle::charge($cart->id),
                 'amount' => $amount,
                 'currency' => $this->context->currency->iso_code,
                 'customer' => [
                     'email' => $customer->email,
-                    'handle' => 'cust-'.$customer->id,
+                    'handle' => $resolved['handle'],
                     'first_name' => $customer->firstname,
                     'last_name' => $customer->lastname,
                     'country' => $iso_code,

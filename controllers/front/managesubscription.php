@@ -1,6 +1,11 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkManageGuard.php';
+include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkConfirmationGuard.php';
 
 class BillwerkSubscriptionManageSubscriptionModuleFrontController extends ModuleFrontControllerCore
 {
@@ -124,7 +129,7 @@ class BillwerkSubscriptionManageSubscriptionModuleFrontController extends Module
             $this->module->setFlashMessage('sb_action_success', $message);
         } else {
             if (Configuration::get('BILLWERKSUBSCRIPTION_DEBUG_ENABLED')) {
-                PrestaShopLogger::addLOg('pauseSubscription error: response '.print_r($result, true), true, 3);
+                PrestaShopLogger::addLog('pauseSubscription error: '.BillwerkConfirmationGuard::describeFailure($result).', handle '.$handle, 3);
             }
             $message = 'Subscription was not paused. Some error occurred';
             $this->module->setFlashMessage('sb_action_error', $message);
@@ -147,7 +152,7 @@ class BillwerkSubscriptionManageSubscriptionModuleFrontController extends Module
             $message = 'Subscription was not activated. Some error occurred';
             $this->module->setFlashMessage('sb_action_error', $message);
             if (Configuration::get('BILLWERKSUBSCRIPTION_DEBUG_ENABLED')) {
-                PrestaShopLogger::addLOg('reactivateSubscription error response: '.print_r($result, true), true, 1);
+                PrestaShopLogger::addLog('reactivateSubscription error: '.BillwerkConfirmationGuard::describeFailure($result).', handle '.$handle, 3);
             }
         }
         $redirect = $this->context->link->getModuleLink('billwerksubscription', 'subscription', ['h' => $handle], true);
@@ -168,7 +173,7 @@ class BillwerkSubscriptionManageSubscriptionModuleFrontController extends Module
             $message = 'Subscription was not cancelled. Some error occurred';
             $this->module->setFlashMessage('sb_action_error', $message);
             if (Configuration::get('BILLWERKSUBSCRIPTION_DEBUG_ENABLED')) {
-                PrestaShopLogger::addLOg('reactivateSubscription error response: '.print_r($result, true), true, 1);
+                PrestaShopLogger::addLog('cancelSubscription error: '.BillwerkConfirmationGuard::describeFailure($result).', handle '.$handle, 3);
             }
         }
         $redirect = $this->context->link->getModuleLink('billwerksubscription', 'subscription', ['h' => $handle], true);
@@ -189,7 +194,7 @@ class BillwerkSubscriptionManageSubscriptionModuleFrontController extends Module
             $message = 'Subscription was not restarted. Some error occurred';
             $this->module->setFlashMessage('sb_action_error', $message);
             if (Configuration::get('BILLWERKSUBSCRIPTION_DEBUG_ENABLED')) {
-                PrestaShopLogger::addLOg('uncancelSubscription error response: '.print_r($result, true), true, 1);
+                PrestaShopLogger::addLog('uncancelSubscription error: '.BillwerkConfirmationGuard::describeFailure($result).', handle '.$handle, 3);
             }
         }
         $redirect = $this->context->link->getModuleLink('billwerksubscription', 'subscription', ['h' => $handle], true);

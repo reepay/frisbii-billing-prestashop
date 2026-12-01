@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
 /**
  * FP-35: rules for the manage-subscription page. Pure functions, no PrestaShop needed, so they can be tested on the CLI.
  */

@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS `PREFIX_billwerksubscription_subscriptions`
      `presta_customer_id` int(11) NOT NULL,
      `created_at` datetime DEFAULT NULL,
      `updated_at` datetime DEFAULT NULL,
-      PRIMARY KEY (`id`) USING BTREE
+      PRIMARY KEY (`id`) USING BTREE,
+      UNIQUE KEY `sub_handle` (`sub_handle`)
 ) ENGINE='._MYSQL_ENGINE_.' DEFAULT CHARSET=utf8;
 
 CREATE TABLE IF NOT EXISTS `PREFIX_billwerksubscription_order`

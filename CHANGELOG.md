@@ -1,6 +1,9 @@
 ## Changelog
+v 1.1.4
+- [Fix] - Payment improvements 3
+
 v 1.1.3
-- [Fix] - Payment improvements
+- [Fix] - Payment improvements 2
 - [Fix] - Fixed the broken styling of the My Subscription menu (My account page)
 
 v 1.3.8

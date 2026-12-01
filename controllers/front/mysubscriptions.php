@@ -1,5 +1,11 @@
 <?php
 
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
+
+include_once _PS_MODULE_DIR_.'billwerksubscription/classes/BillwerkHandle.php';
+
 class BillwerkSubscriptionMySubscriptionsModuleFrontController extends ModuleFrontControllerCore
 {
     public $display_column_left = false;
@@ -15,9 +21,11 @@ class BillwerkSubscriptionMySubscriptionsModuleFrontController extends ModuleFro
 
         $data = [];
 
-        $customer_handle = 'cust-'.$this->context->customer->id;
-
-        $api_subscriptions = BillwerkPlusApi::getCustomerSubscriptions($customer_handle);
+        // FP-39: the Frisbii customer of this shop customer (the old handle only when the email matches)
+        $resolved = BillwerkHandle::resolveCustomer($this->context->customer);
+        $api_subscriptions = null !== $resolved && $resolved['exists']
+            ? BillwerkPlusApi::getCustomerSubscriptions($resolved['handle'])
+            : ['response' => []];
 
         $planList = BillwerkPlusApi::getPlanList();
 

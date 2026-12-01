@@ -15,13 +15,14 @@ require_once __DIR__.'/classes/BillwerkSubscriptionOrder.php';
 require_once __DIR__.'/classes/BillwerkWebhookSignatureVerifier.php';
 require_once __DIR__.'/classes/BillwerkWebhookSecretManager.php';
 require_once __DIR__.'/classes/BillwerkWebhookAuthenticator.php';
+require_once __DIR__.'/classes/BillwerkLock.php';
 class BillwerkSubscription extends PaymentModule
 {
     public function __construct()
     {
         $this->name = 'billwerksubscription';
         $this->tab = 'payments_gateways';
-        $this->version = '1.1.3';
+        $this->version = '1.1.4';
         $this->author = 'Frisbii';
         $this->need_instance = 0;
         $this->ps_versions_compliancy = [
@@ -341,6 +342,15 @@ class BillwerkSubscription extends PaymentModule
         }
         $inv_handle = $params['invoice'];
 
+        // FP-43: Frisbii can send the same event twice at the same time; only one request per invoice goes on,
+        // so the check below and validateOrder() cannot run twice in parallel
+        if (!BillwerkLock::acquire('invoice-'.$inv_handle)) {
+            PrestaShopLogger::addLog('Webhook renewal skipped: invoice '.$inv_handle.' is still busy in another request. Frisbii is asked to send it again.', 2, '0000002');
+
+            // false: the controller answers 503, so Frisbii sends the event again (the first request may still fail)
+            return false;
+        }
+
         // RSCC-002: the same invoice must not create a second order (Frisbii retry, or a replay).
         if (BillwerkSubscriptionOrder::existsByInvoiceHandle($inv_handle)) {
             PrestaShopLogger::addLog('Webhook renewal rejected: invoice '.$inv_handle.' was already used for an order.', 2, '0000002');
@@ -350,6 +360,15 @@ class BillwerkSubscription extends PaymentModule
 
         $invoiceResult = BillwerkPlusApi::getInvoice($inv_handle);
         $invoice = isset($invoiceResult['response']) && is_array($invoiceResult['response']) ? $invoiceResult['response'] : null;
+
+        // No usable answer (network error, time-out, 429 or 5xx) is not a refusal: ask Frisbii to send the event again.
+        // The HTTP code decides: an error answer of Frisbii is a JSON object, so the body is not null (Bugbot)
+        $invoiceCode = (int) ($invoiceResult['code'] ?? 0);
+        if (0 === $invoiceCode || 429 === $invoiceCode || $invoiceCode >= 500) {
+            PrestaShopLogger::addLog('Webhook renewal postponed: invoice '.$inv_handle.' could not be read from Frisbii (HTTP '.$invoiceCode.'). Frisbii is asked to send it again.', 2, '0000002');
+
+            return false;
+        }
 
         if ($invoice === null || empty($invoice['state']) || $invoice['state'] !== 'settled') {
             PrestaShopLogger::addLog('Webhook renewal rejected: invoice '.$inv_handle.' could not be verified as settled.', 2, '0000002');

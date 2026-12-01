@@ -30,6 +30,5 @@ Whether you're running a subscription-first business or offering a mix of one-ti
 You can create issues on our repository. In case of specific problems with your account, please contact support@frisbii.com
 
 ## Changelog
-v 1.1.3
-- [Fix] - Payment improvements
-- [Fix] - Fixed the broken styling of the My Subscription menu (My account page)
+v 1.1.4
+- [Fix] - Payment improvements 3
