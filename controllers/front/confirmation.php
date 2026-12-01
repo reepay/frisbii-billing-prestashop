@@ -199,30 +199,38 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
     private function enterCart($cart)
     {
         if (!BillwerkLock::acquire('cart-'.(int) $cart->id)) {
-            PrestaShopLogger::addLog(
-                sprintf('Frisbii Subscription: cart %d is still busy in another request', (int) $cart->id),
-                2,
-                null,
-                'Cart',
-                (int) $cart->id,
-                true
-            );
-            // The customer has paid and the first request may still be working (a Frisbii call can take 30 s).
-            // Never send them to the checkout: look for the order, wait once or twice more, then show the orders.
-            if ($cart->orderExists()) {
-                $this->toOrderConfirmation($cart);
-            }
-            $attempt = (int) Tools::getValue('wait');
-            if ($attempt < 2) {
-                $query = $this->returnQuery(Tools::getValue('t'));
-                $query['wait'] = $attempt + 1;
-                Tools::redirect($this->context->link->getModuleLink('billwerksubscription', 'confirmation', $query, true));
-            }
-            Tools::redirect($this->context->link->getPageLink('history', true));
+            $this->cartBusy($cart);
         }
         if ($cart->orderExists()) {
             $this->toOrderConfirmation($cart);
         }
+    }
+
+    /**
+     * The cart lock is held by another request. The customer has paid and the first request may still be working
+     * (a Frisbii call can take 30 s). Never send them to the checkout: look for the order, wait once or twice more,
+     * then show the orders.
+     */
+    private function cartBusy($cart)
+    {
+        PrestaShopLogger::addLog(
+            sprintf('Frisbii Subscription: cart %d is still busy in another request', (int) $cart->id),
+            2,
+            null,
+            'Cart',
+            (int) $cart->id,
+            true
+        );
+        if ($cart->orderExists()) {
+            $this->toOrderConfirmation($cart);
+        }
+        $attempt = (int) Tools::getValue('wait');
+        if ($attempt < 2) {
+            $query = $this->returnQuery(Tools::getValue('t'));
+            $query['wait'] = $attempt + 1;
+            Tools::redirect($this->context->link->getModuleLink('billwerksubscription', 'confirmation', $query, true));
+        }
+        Tools::redirect($this->context->link->getPageLink('history', true));
     }
 
     /**
@@ -241,7 +249,15 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
         if (!Validate::isLoadedObject($cart) || !BillwerkConfirmationGuard::ownsCart($session_customer_id, $cart->id_customer)) {
             return;
         }
-        $this->enterCart($cart);
+        if (!BillwerkLock::acquire('cart-'.(int) $cart->id)) {
+            $this->cartBusy($cart);
+        }
+        // The cart may already have an order. If that order was made with this very payment (before the upgrade), show
+        // it. If it was made with another payment, this old payment is a second charge and is released below, so the
+        // customer is not charged twice (Bugbot).
+        if ($cart->orderExists() && $this->orderMadeWith($cart, $order_type, $handle)) {
+            $this->toOrderConfirmation($cart);
+        }
         $customer_handle = $this->customerHandleOf($cart);
         if (null === $customer_handle) {
             return;
@@ -254,7 +270,7 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
             if (!BillwerkConfirmationGuard::isPaidInvoice($invoice, $handle) || ($invoice['customer'] ?? null) !== $customer_handle) {
                 return;
             }
-            $this->refuse($cart, $reason, $this->undoChargeCallback($invoice, $cart, $handle));
+            $this->refuse($cart, $reason, $this->undoChargeCallback($invoice, $cart, $handle), true);
         }
 
         $answer = BillwerkPlusApi::getSubscription($handle);
@@ -263,7 +279,22 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
         }
         $this->refuse($cart, $reason, function () use ($handle) {
             return BillwerkPlusApi::expireSubscription($handle, 'full_refund');
-        });
+        }, true);
+    }
+
+    /**
+     * True when the order of this cart was made with this payment handle (or when that cannot be told: then nothing
+     * is refunded). The order hook stores the charge handle ("ch") or the subscription handle ("s") of the return URL.
+     */
+    private function orderMadeWith($cart, $order_type, $handle)
+    {
+        $row = BillwerkSubscriptionOrder::getByShppIdOrderId((int) $cart->id_shop, (int) Order::getIdByCartId((int) $cart->id));
+        if (!is_array($row)) {
+            return true;
+        }
+        $stored = 'ch' === $order_type ? ($row['inv_handle'] ?? '') : ($row['sub_handle'] ?? '');
+
+        return $stored === $handle;
     }
 
     private function toOrderConfirmation($cart)
@@ -281,10 +312,10 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
      *
      * @param callable|null $undo returns the Frisbii API answer of the cancel or refund call
      */
-    private function refuse($cart, $reason, $undo = null)
+    private function refuse($cart, $reason, $undo = null, $undoWithOrder = false)
     {
-        // Never undo a payment that already has an order
-        if (null !== $undo && !$cart->orderExists()) {
+        // Never undo a payment that already has an order, unless the caller knows this payment is a second one
+        if (null !== $undo && ($undoWithOrder || !$cart->orderExists())) {
             $answer = $undo();
             $code = (int) ($answer['code'] ?? 0);
             $reason .= 200 === $code
@@ -300,6 +331,9 @@ class BillwerkSubscriptionConfirmationModuleFrontController extends ModuleFrontC
             (int) $cart->id,
             true
         );
+        if ($undoWithOrder && $cart->orderExists()) {
+            $this->toOrderConfirmation($cart);
+        }
         $this->backToCheckout();
     }
 

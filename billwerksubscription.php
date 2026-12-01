@@ -361,9 +361,10 @@ class BillwerkSubscription extends PaymentModule
         $invoiceResult = BillwerkPlusApi::getInvoice($inv_handle);
         $invoice = isset($invoiceResult['response']) && is_array($invoiceResult['response']) ? $invoiceResult['response'] : null;
 
-        // No usable answer (network error, time-out, 429 or 5xx) is not a refusal: ask Frisbii to send the event again
+        // No usable answer (network error, time-out, 429 or 5xx) is not a refusal: ask Frisbii to send the event again.
+        // The HTTP code decides: an error answer of Frisbii is a JSON object, so the body is not null (Bugbot)
         $invoiceCode = (int) ($invoiceResult['code'] ?? 0);
-        if ($invoice === null && (0 === $invoiceCode || 429 === $invoiceCode || $invoiceCode >= 500)) {
+        if (0 === $invoiceCode || 429 === $invoiceCode || $invoiceCode >= 500) {
             PrestaShopLogger::addLog('Webhook renewal postponed: invoice '.$inv_handle.' could not be read from Frisbii (HTTP '.$invoiceCode.'). Frisbii is asked to send it again.', 2, '0000002');
 
             return false;
