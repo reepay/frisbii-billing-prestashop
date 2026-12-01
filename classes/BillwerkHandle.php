@@ -24,17 +24,44 @@ class BillwerkHandle
     public static function prefix()
     {
         $prefix = (string) Configuration::get(self::CONFIG_KEY, null, 0, 0);
-        if (1 !== preg_match('/^[a-z0-9]{6}$/D', $prefix)) {
+        if (1 === preg_match('/^[a-z0-9]{6}$/D', $prefix)) {
+            return $prefix;
+        }
+
+        // Configuration::get() answers from this request's cache, which cannot see a prefix that another request
+        // saved a moment ago. So the value is made and read back from the database, under a lock: two first
+        // requests can then never keep two different prefixes (FP-43, Bugbot).
+        $locked = BillwerkLock::acquire('handle-prefix');
+        $prefix = self::storedPrefix();
+        if (null === $prefix) {
             $prefix = substr(bin2hex(random_bytes(4)), 0, 6);
             Configuration::updateGlobalValue(self::CONFIG_KEY, $prefix);
-            // another request may have saved a prefix at the same time: the stored one wins
-            $stored = (string) Configuration::get(self::CONFIG_KEY, null, 0, 0);
-            if (1 === preg_match('/^[a-z0-9]{6}$/D', $stored)) {
+            $stored = self::storedPrefix();
+            if (null !== $stored) {
                 $prefix = $stored;
             }
         }
+        if ($locked) {
+            BillwerkLock::release('handle-prefix');
+        }
 
         return $prefix;
+    }
+
+    /**
+     * The prefix as saved in the database (the oldest row wins), or null when there is none.
+     *
+     * @return string|null
+     */
+    private static function storedPrefix()
+    {
+        $value = Db::getInstance()->getValue(
+            'SELECT `value` FROM `'._DB_PREFIX_.'configuration` WHERE `name` = \''.pSQL(self::CONFIG_KEY).'\''
+            .' AND `id_shop` IS NULL AND `id_shop_group` IS NULL ORDER BY `id_configuration` ASC',
+            false
+        );
+
+        return is_string($value) && 1 === preg_match('/^[a-z0-9]{6}$/D', $value) ? $value : null;
     }
 
     public static function subscription($cartId)

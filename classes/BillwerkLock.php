@@ -20,8 +20,7 @@ class BillwerkLock
      */
     public static function acquire($name)
     {
-        // One MySQL server can hold several shops, so the database and the prefix are part of the name (max 64 chars)
-        $key = 'bws_'.md5(_DB_NAME_.'|'._DB_PREFIX_.'|'.$name);
+        $key = self::keyOf($name);
         $got = Db::getInstance()->getValue("SELECT GET_LOCK('".pSQL($key)."', ".(int) self::WAIT_SECONDS.')', false);
         if (1 !== (int) $got) {
             return false;
@@ -32,5 +31,21 @@ class BillwerkLock
         });
 
         return true;
+    }
+
+    /**
+     * Free a lock before the request ends (the shutdown function frees it too; freeing twice is harmless).
+     *
+     * @param string $name the same name as in acquire()
+     */
+    public static function release($name)
+    {
+        Db::getInstance()->getValue("SELECT RELEASE_LOCK('".pSQL(self::keyOf($name))."')", false);
+    }
+
+    private static function keyOf($name)
+    {
+        // One MySQL server can hold several shops, so the database and the prefix are part of the name (max 64 chars)
+        return 'bws_'.md5(_DB_NAME_.'|'._DB_PREFIX_.'|'.$name);
     }
 }

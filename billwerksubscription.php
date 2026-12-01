@@ -345,9 +345,10 @@ class BillwerkSubscription extends PaymentModule
         // FP-43: Frisbii can send the same event twice at the same time; only one request per invoice goes on,
         // so the check below and validateOrder() cannot run twice in parallel
         if (!BillwerkLock::acquire('invoice-'.$inv_handle)) {
-            PrestaShopLogger::addLog('Webhook renewal skipped: invoice '.$inv_handle.' is still busy in another request.', 2, '0000002');
+            PrestaShopLogger::addLog('Webhook renewal skipped: invoice '.$inv_handle.' is still busy in another request. Frisbii is asked to send it again.', 2, '0000002');
 
-            return;
+            // false: the controller answers 503, so Frisbii sends the event again (the first request may still fail)
+            return false;
         }
 
         // RSCC-002: the same invoice must not create a second order (Frisbii retry, or a replay).
@@ -359,6 +360,14 @@ class BillwerkSubscription extends PaymentModule
 
         $invoiceResult = BillwerkPlusApi::getInvoice($inv_handle);
         $invoice = isset($invoiceResult['response']) && is_array($invoiceResult['response']) ? $invoiceResult['response'] : null;
+
+        // No usable answer (network error, time-out, 429 or 5xx) is not a refusal: ask Frisbii to send the event again
+        $invoiceCode = (int) ($invoiceResult['code'] ?? 0);
+        if ($invoice === null && (0 === $invoiceCode || 429 === $invoiceCode || $invoiceCode >= 500)) {
+            PrestaShopLogger::addLog('Webhook renewal postponed: invoice '.$inv_handle.' could not be read from Frisbii (HTTP '.$invoiceCode.'). Frisbii is asked to send it again.', 2, '0000002');
+
+            return false;
+        }
 
         if ($invoice === null || empty($invoice['state']) || $invoice['state'] !== 'settled') {
             PrestaShopLogger::addLog('Webhook renewal rejected: invoice '.$inv_handle.' could not be verified as settled.', 2, '0000002');

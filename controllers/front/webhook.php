@@ -35,7 +35,11 @@ class BillwerkSubscriptionWebhookModuleFrontController extends ModuleFrontContro
 
         switch ($request_body['event_type']) {
             case 'subscription_renewal':
-                $this->module->WebhookRenewSubscriptionOrder($request_body);
+                if (false === $this->module->WebhookRenewSubscriptionOrder($request_body)) {
+                    // a temporary problem: not "delivered", so Frisbii sends the event again
+                    http_response_code(503);
+                    die('Try again later');
+                }
                 break;
         }
 
